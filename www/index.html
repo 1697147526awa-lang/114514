@@ -1,0 +1,144 @@
+<!-- www/index.html -->
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>图案检测报警</title>
+    <style>
+        body { margin: 0; background: #000; }
+        video { width: 100%; height: 100vh; object-fit: cover; }
+        #alert {
+            position: fixed; top: 20px; left: 0; right: 0;
+            text-align: center; font-size: 28px; color: #fff;
+            background: rgba(255,0,0,0.8); padding: 15px;
+            display: none; z-index: 10;
+        }
+    </style>
+</head>
+<body>
+<video id="video" autoplay playsinline></video>
+<div id="alert">⚠️ 检测到目标图案！</div>
+<audio id="beep" loop>
+    <source src="https://cdn.jsdelivr.net/gh/volantis-x/cdn-media/audio/warning-short.wav" type="audio/wav">
+
+
+<script>
+const video = document.getElementById('video');
+const alertBox = document.getElementById('alert');
+const beep = document.getElementById('beep');
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+
+// 打开后置摄像头（全分辨率）
+navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'environment' }
+}).then(stream => {
+    video.srcObject = stream;
+    video.onloadedmetadata = () => {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        startDetection();
+    }
+}).catch(err => alert("请允许摄像头和声音权限"));
+
+function startDetection() {
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const frameData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = frameData.data;
+    let detected = false;
+
+    // 检查双横线白色按钮
+    if (checkDoubleLine(data, canvas.width, canvas.height)) detected = true;
+    // 检查红底五角星
+    if (!detected && checkRedStar(data, canvas.width, canvas.height)) detected = true;
+    // 检查红/黄底骷髅头
+    if (!detected && checkSkull(data, canvas.width, canvas.height)) detected = true;
+
+    if (detected) {
+        alertBox.style.display = 'block';
+        beep.play().catch(() => {});
+    } else {
+        alertBox.style.display = 'none';
+        beep.pause();
+    }
+    requestAnimationFrame(startDetection);
+}
+
+// 双横线白色按钮检测
+function checkDoubleLine(data, width, height) {
+    let line1 = 0, line2 = 0;
+    const whiteThreshold = { r: 230, g: 230, b: 230 };
+    const minLineLength = width * 0.2;
+    const lineGap = height * 0.15;
+
+    for (let y = 0; y < height; y++) {
+        let count = 0;
+        for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            const r = data[i], g = data[i+1], b = data[i+2];
+            if (r >= whiteThreshold.r && g >= whiteThreshold.g && b >= whiteThreshold.b) count++;
+        }
+        if (count >= minLineLength) {
+            line1 = y;
+            break;
+        }
+    }
+
+    if (line1) {
+        const y2 = line1 + Math.round(lineGap);
+        let count = 0;
+        for (let x = 0; x < width; x++) {
+            const i = (y2 * width + x) * 4;
+            const r = data[i], g = data[i+1], b = data[i+2];
+            if (r >= whiteThreshold.r && g >= whiteThreshold.g && b >= whiteThreshold.b) count++;
+        }
+        if (count >= minLineLength) line2 = y2;
+    }
+    return line1 && line2;
+}
+
+// 红底五角星检测
+function checkRedStar(data, width, height) {
+    const redBg = { r: [140,255], g: [0,100], b: [0,100] };
+    const whiteCenter = { r: 220, g: 220, b: 220 };
+    let redCount = 0, whiteCount = 0;
+    const centerX = width/2, centerY = height/2;
+    const radius = Math.min(width, height) * 0.2;
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            const r = data[i], g = data[i+1], b = data[i+2];
+            if (r >= redBg.r[0] && r <= redBg.r[1] && g >= redBg.g[0] && g <= redBg.g[1] && b >= redBg.b[0] && b <= redBg.b[1]) redCount++;
+            const dx = x - centerX, dy = y - centerY;
+            if (dx*dx + dy*dy <= radius*radius && r >= whiteCenter.r && g >= whiteCenter.g && b >= whiteCenter.b) whiteCount++;
+        }
+    }
+    return (redCount > width*height*0.3) && (whiteCount > Math.PI*radius*radius*0.4);
+}
+
+// 骷髅头检测
+function checkSkull(data, width, height) {
+    const skullColor = { r: [200,255], g: [160,255], b: [0,100] };
+    const eyeColor = { r: 0, g: 0, b: 0 };
+    let skullCount = 0, eyeCount = 0;
+    const centerX = width/2, centerY = height/2;
+    const eyeRadius = Math.min(width, height) * 0.08;
+    const eyeGap = Math.min(width, height) * 0.2;
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            const r = data[i], g = data[i+1], b = data[i+2];
+            if (r >= skullColor.r[0] && r <= skullColor.r[1] && g >= skullColor.g[0] && g <= skullColor.g[1] && b >= skullColor.b[0] && b <= skullColor.b[1]) skullCount++;
+            const dx1 = x - (centerX - eyeGap/2), dy1 = y - centerY;
+            const dx2 = x - (centerX + eyeGap/2), dy2 = y - centerY;
+            if ((dx1*dx1 + dy1*dy1 <= eyeRadius*eyeRadius || dx2*dx2 + dy2*dy2 <= eyeRadius*eyeRadius) && r <= eyeColor.r && g <= eyeColor.g && b <= eyeColor.b) eyeCount++;
+        }
+    }
+    return (skullCount > width*height*0.2) && (eyeCount > 2*Math.PI*eyeRadius*eyeRadius*0.6);
+}
+</script>
+</body>
+</html>
